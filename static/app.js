@@ -18,6 +18,12 @@ const elements = {
     spinner: document.getElementById('spinner'),
     lastUpdatedText: document.getElementById('last-updated-text'),
     
+    // Theme and Export selectors
+    themeToggle: document.getElementById('theme-toggle'),
+    themeIconSun: document.getElementById('theme-icon-sun'),
+    themeIconMoon: document.getElementById('theme-icon-moon'),
+    exportCsvBtn: document.getElementById('export-csv-btn'),
+    
     // Stats
     statTotal: document.getElementById('stat-total'),
     statFeatures: document.getElementById('stat-features'),
@@ -59,12 +65,19 @@ const elements = {
 
 // Initialize App
 document.addEventListener('DOMContentLoaded', () => {
+    initTheme(); // Setup local theme settings
     setupEventListeners();
     fetchReleases(false); // Fetch on load (loads cached data if available)
 });
 
 // Event Listeners Setup
 function setupEventListeners() {
+    // Theme toggle
+    elements.themeToggle.addEventListener('click', toggleTheme);
+    
+    // Export CSV
+    elements.exportCsvBtn.addEventListener('click', exportToCSV);
+
     // Refresh feed
     elements.refreshBtn.addEventListener('click', () => fetchReleases(true));
     elements.retryBtn.addEventListener('click', () => fetchReleases(true));
@@ -333,6 +346,13 @@ function createReleaseCard(release) {
             ${release.description_html}
         </div>
         <div class="card-actions">
+            <button class="card-btn card-btn-copy" data-action="copy">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                </svg>
+                <span class="copy-text">Copy</span>
+            </button>
             <button class="card-btn card-btn-tweet" data-action="tweet">
                 <svg viewBox="0 0 24 24" fill="currentColor" class="icon">
                     <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
@@ -356,6 +376,12 @@ function createReleaseCard(release) {
             const tweetBtn = e.target.closest('[data-action="tweet"]');
             if (tweetBtn) {
                 handleSingleTweet(release);
+            }
+            
+            // If the copy button was clicked
+            const copyBtn = e.target.closest('[data-action="copy"]');
+            if (copyBtn) {
+                handleCopyText(release, copyBtn);
             }
             return;
         }
@@ -542,4 +568,112 @@ function publishTweet() {
     window.open(intentUrl, '_blank', 'noopener,noreferrer,width=600,height=400');
     
     closeTweetModal();
+}
+
+// Copy single release note to clipboard
+function handleCopyText(release, button) {
+    const header = `BigQuery ${release.type} (${release.date}):\n`;
+    const fullText = `${header}${release.description_text}\n\nLink: ${release.link}`;
+    
+    navigator.clipboard.writeText(fullText).then(() => {
+        // Change button layout to indicate success
+        button.classList.add('copied');
+        const originalHtml = button.innerHTML;
+        
+        button.innerHTML = `
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon">
+                <polyline points="20 6 9 17 4 12"/>
+            </svg>
+            <span>Copied!</span>
+        `;
+        
+        setTimeout(() => {
+            button.classList.remove('copied');
+            button.innerHTML = originalHtml;
+        }, 1500);
+    }).catch(err => {
+        console.error('Failed to copy to clipboard: ', err);
+        alert('Could not copy to clipboard. Please try again.');
+    });
+}
+
+// Local Theme Management (Light / Dark)
+function initTheme() {
+    const savedTheme = localStorage.getItem('theme') || 'dark';
+    if (savedTheme === 'light') {
+        document.body.classList.add('light-theme');
+        elements.themeIconSun.classList.add('hidden');
+        elements.themeIconMoon.classList.remove('hidden');
+    } else {
+        document.body.classList.remove('light-theme');
+        elements.themeIconSun.classList.remove('hidden');
+        elements.themeIconMoon.classList.add('hidden');
+    }
+}
+
+function toggleTheme() {
+    const isLight = document.body.classList.toggle('light-theme');
+    localStorage.setItem('theme', isLight ? 'light' : 'dark');
+    
+    if (isLight) {
+        elements.themeIconSun.classList.add('hidden');
+        elements.themeIconMoon.classList.remove('hidden');
+    } else {
+        elements.themeIconSun.classList.remove('hidden');
+        elements.themeIconMoon.classList.add('hidden');
+    }
+}
+
+// Export release notes to CSV
+function exportToCSV() {
+    let listToExport = [];
+    
+    // If there is selection, export selected. Otherwise, export filtered displayed list
+    if (state.selectedIds.size > 0) {
+        listToExport = state.releases.filter(r => state.selectedIds.has(r.id));
+    } else {
+        listToExport = state.releases.filter(release => {
+            const matchesType = state.currentFilter === 'all' || release.type === state.currentFilter;
+            const textToSearch = `${release.date} ${release.type} ${release.description_text}`.toLowerCase();
+            const matchesSearch = !state.searchQuery || textToSearch.includes(state.searchQuery);
+            return matchesType && matchesSearch;
+        });
+    }
+    
+    if (listToExport.length === 0) {
+        alert("No release notes found matching current search/filters to export.");
+        return;
+    }
+    
+    // CSV headers and rows
+    const headers = ["ID", "Date", "Type", "Link", "Description"];
+    const rows = listToExport.map(r => [
+        r.id,
+        r.date,
+        r.type,
+        r.link,
+        r.description_text
+    ]);
+    
+    // Safely escape double quotes
+    const csvContent = [
+        headers.map(h => `"${h.replace(/"/g, '""')}"`).join(","),
+        ...rows.map(row => row.map(cell => `"${(cell || '').replace(/"/g, '""')}"`).join(","))
+    ].join("\n");
+    
+    // Add UTF-8 BOM (\ufeff) to fix Microsoft Excel encoding rendering for Chinese/special chars
+    const blob = new Blob(["\ufeff" + csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    
+    const link = document.createElement("a");
+    const today = new Date().toISOString().slice(0, 10);
+    
+    link.setAttribute("href", url);
+    link.setAttribute("download", `bigquery_releases_${today}.csv`);
+    link.style.visibility = 'hidden';
+    
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
 }
